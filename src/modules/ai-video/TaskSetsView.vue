@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { apiMessage } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
-import { videos, type TaskSet } from './api'
+import { videos, type TaskSet, type TaskSetFields } from './api'
 
 const auth = useAuthStore()
 const items = ref<TaskSet[]>([])
@@ -12,6 +12,10 @@ const ungrouped = ref(0)
 const loading = ref(true)
 const working = ref(false)
 const error = ref('')
+const editorOpen = ref(false)
+const original = ref<TaskSetFields & { id: string }>()
+const form = reactive<TaskSetFields>({ name: '', guidelines: '' })
+const formError = ref('')
 
 async function load() {
   loading.value = true
@@ -27,17 +31,34 @@ onMounted(load)
 
 async function edit(item?: TaskSet) {
   if (working.value) return
-  const answer = await ElMessageBox.prompt('任务集名称', item ? '重命名任务集' : '新建任务集', {
-    inputValue: item?.name ?? '', confirmButtonText: '保存', cancelButtonText: '取消',
-    inputValidator: value => (value?.trim().length > 0 && value.trim().length <= 80) || '请输入 1 至 80 字的名称',
-  }).catch(() => undefined)
-  if (!answer) return
   working.value = true
   try {
-    if (item) await videos.renameSet(item.id, answer.value.trim())
-    else await videos.createSet(answer.value.trim())
+    original.value = item ? await videos.taskSet(item.id) : undefined
+    form.name = original.value?.name ?? ''
+    form.guidelines = original.value?.guidelines ?? ''
+    formError.value = ''
+    editorOpen.value = true
+  } catch (e) { ElMessage.error(apiMessage(e, '读取任务集失败')) }
+  finally { working.value = false }
+}
+
+async function save() {
+  const name = form.name.trim()
+  if (!name || working.value) return
+  working.value = true
+  formError.value = ''
+  try {
+    if (original.value) {
+      const changes: Partial<TaskSetFields> = {}
+      if (name !== original.value.name) changes.name = name
+      if (form.guidelines !== original.value.guidelines) changes.guidelines = form.guidelines
+      if (Object.keys(changes).length) await videos.updateSet(original.value.id, changes)
+    } else {
+      await videos.createSet({ name, guidelines: form.guidelines })
+    }
+    editorOpen.value = false
     await load()
-  } catch (e) { ElMessage.error(apiMessage(e, '保存任务集失败')) }
+  } catch (e) { formError.value = apiMessage(e, '保存任务集失败') }
   finally { working.value = false }
 }
 
@@ -67,13 +88,29 @@ async function remove(item: TaskSet) {
         <RouterLink :to="{ name: 'ai-video-create', query: { set: item.id } }">
           <strong>{{ item.name }}</strong><small>{{ item.taskCount }} 个任务</small>
         </RouterLink>
-        <el-button :disabled="working" @click="edit(item)">重命名</el-button>
+        <el-button :disabled="working" @click="edit(item)">编辑</el-button>
         <el-button :disabled="working" @click="remove(item)">删除</el-button>
       </li>
       <li><RouterLink :to="{ name: 'ai-video-create' }">
         <strong>未分组</strong><small>{{ ungrouped }} 个任务</small>
       </RouterLink></li>
     </ul>
+    <el-dialog v-model="editorOpen" :title="original ? '编辑任务集' : '新建任务集'" width="min(520px, 94vw)"
+      destroy-on-close :show-close="!working" :close-on-click-modal="!working" :close-on-press-escape="!working">
+      <form id="video-set-editor" class="editor" @submit.prevent="save">
+        <label for="video-set-name">任务集名称</label>
+        <el-input id="video-set-name" v-model="form.name" maxlength="80" :disabled="working" />
+        <label for="video-set-guidelines">规范（选填）</label>
+        <el-input id="video-set-guidelines" v-model="form.guidelines" type="textarea" :rows="6" maxlength="4000"
+          show-word-limit :disabled="working" placeholder="例如画风、角色设定、镜头要求" />
+        <small>提交时，规范会自动追加在脚本后。合并后的提示词最多 4000 字。</small>
+        <p v-if="formError" role="alert">{{ formError }}</p>
+      </form>
+      <template #footer>
+        <el-button :disabled="working" @click="editorOpen = false">取消</el-button>
+        <el-button type="primary" native-type="submit" form="video-set-editor" :disabled="!form.name.trim()" :loading="working">保存</el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
@@ -87,4 +124,7 @@ li a { flex:1; min-width:0; display:grid; gap:4px; text-decoration:none; color:v
 a:hover strong, .toolbar a { color:var(--el-color-primary); }
 small { color:var(--el-text-color-secondary); }
 li .el-button { margin:0; }
+.editor { display:grid; gap:8px; }
+.editor label:not(:first-child) { margin-top:8px; }
+.editor [role=alert] { color:var(--el-color-danger); margin:0; }
 </style>

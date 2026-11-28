@@ -327,7 +327,7 @@ async function submit(newFromUnknown = false) {
         <AssetTray ref="assetTray" :urls="mode === 'text' ? [] : photos" :mode="mode" :limit="limit" :portraits="portraits" :can-use-portraits="!!model?.maxReferences" :disabled="busy || !model"
           @added="addPortrait" @change="updatePhotos" @publishing="publishing = $event" />
         <textarea ref="promptField" v-model="prompt" :disabled="busy" maxlength="4000" aria-label="画面描述"
-          placeholder="第一行作为标题，可留空。换行后描述视频画面。" @keydown.ctrl.enter.prevent="submit()" @keydown.meta.enter.prevent="submit()" />
+          placeholder="输入脚本。第一行作为标题，可留空。" @keydown.ctrl.enter.prevent="submit()" @keydown.meta.enter.prevent="submit()" />
         <button type="button" class="expand" :aria-expanded="expanded" :aria-label="expanded ? '收起输入框' : '展开输入框'" @click="expanded = !expanded"><el-icon><FullScreen /></el-icon></button>
       </div>
       <div v-if="invalid" role="status" class="notice">{{ invalid }}</div>

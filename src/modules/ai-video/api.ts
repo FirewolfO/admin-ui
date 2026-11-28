@@ -72,6 +72,11 @@ export interface TaskSet {
   taskCount: number
 }
 
+export interface TaskSetFields {
+  name: string
+  guidelines: string
+}
+
 export interface AssetItem {
   kind: 'folder' | 'image'
   name: string
@@ -121,8 +126,9 @@ export const videos = {
   create: async (input: VideoInput) =>
     (await client.post<VideoTask>('/tasks', input, { headers: { Prefer: 'respond-async' } })).data,
   taskSets: async () => (await client.get<{items: TaskSet[]; ungroupedCount: number}>('/task-sets')).data,
-  createSet: async (name: string) => (await client.post<TaskSet>('/task-sets', { name })).data,
-  renameSet: (id: string, name: string) => client.patch('/task-sets/' + encodeURIComponent(id), { name }),
+  taskSet: async (id: string) => (await client.get<TaskSetFields & { id: string }>('/task-sets/' + encodeURIComponent(id))).data,
+  createSet: async (fields: TaskSetFields) => (await client.post<TaskSet>('/task-sets', fields)).data,
+  updateSet: (id: string, fields: Partial<TaskSetFields>) => client.patch('/task-sets/' + encodeURIComponent(id), fields),
   deleteSet: (id: string) => client.delete('/task-sets/' + encodeURIComponent(id)),
   list: async (favorites = false, setId?: string) => (await client.get<{ items: VideoTask[] }>('/tasks',
     { params: { favorite: favorites ? 1 : undefined, setId } })).data.items,
