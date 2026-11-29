@@ -1,13 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { taskTitle } from './api'
 
-const props = defineProps<{ prompt: string }>()
-const title = computed(() => props.prompt.split(/[\r\n\u2028\u2029]/u, 1)[0].trim() || '未命名任务')
+defineProps<{ prompt: string }>()
 </script>
 
 <template>
   <details class="task-details">
-    <summary>{{ title }}</summary>
+    <summary>{{ taskTitle(prompt) }}</summary>
     <p v-if="prompt" class="prompt">{{ prompt }}</p>
     <slot />
   </details>

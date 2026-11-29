@@ -150,6 +150,7 @@ export const videos = {
   list: async (favorites = false, setId?: string) => (await client.get<{ items: VideoTask[] }>('/tasks',
     { params: { favorite: favorites ? 1 : undefined, setId } })).data.items,
   cancel: async (id: string) => (await client.post<VideoTask>(`/tasks/${encodeURIComponent(id)}/cancel`)).data,
+  deleteTask: (id: string) => client.delete<void>(`/tasks/${encodeURIComponent(id)}`),
   favorite: async (id: string, favorite: boolean) =>
     (await client.put<VideoTask>(`/tasks/${id}/favorite`, { favorite })).data,
   poster: async (id: string) => (await client.get<Blob>(`/tasks/${id}/poster`, { responseType: 'blob' })).data,
@@ -158,6 +159,10 @@ export const videos = {
     client.put<void>(`/tasks/${encodeURIComponent(id)}/review`, result),
   cloud: async (page: number, model?: string) => (await client.get<{ items: CloudTask[]; total: number }>('/cloud', { params: { page, model } })).data,
   import: async (id: string) => (await client.post<VideoTask>(`/cloud/${encodeURIComponent(id)}/import`)).data,
+}
+
+export function taskTitle(prompt: string) {
+  return prompt.split(/[\r\n\u2028\u2029]/u, 1)[0].trim() || '未命名任务'
 }
 
 export function statusLabel(status: string) {

@@ -1,16 +1,35 @@
 <script setup lang="ts">
-import { EditPen, RefreshRight } from '@element-plus/icons-vue'
+import { Delete, EditPen, RefreshRight } from '@element-plus/icons-vue'
 import { ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { apiMessage } from '@/api/client'
-import { statusLabel, videos, type VideoTask } from './api'
+import { isTaskPending, statusLabel, taskTitle, videos, type VideoTask } from './api'
 import TaskDetails from './TaskDetails.vue'
 import TaskProgress from './TaskProgress.vue'
 import VideoPreview from './VideoPreview.vue'
 
 const props = defineProps<{ task: VideoTask; modelLabel: string; busy: boolean }>()
-const emit = defineEmits<{ edit: [task: VideoTask]; regenerate: [task: VideoTask]; review: [task: VideoTask]; updated: [task: VideoTask]; refresh: [] }>()
+const emit = defineEmits<{ edit: [task: VideoTask]; regenerate: [task: VideoTask]; review: [task: VideoTask]; updated: [task: VideoTask]; deleted: [id: string]; refresh: [] }>()
 const cancelling = ref(false)
+const deleting = ref(false)
+async function remove() {
+  if (deleting.value || cancelling.value) return
+  deleting.value = true
+  try {
+    const task = props.task
+    const title = taskTitle(task.prompt)
+    let message = `删除「${title.length > 64 ? title.slice(0, 64) + '…' : title}」的任务记录和本地成片？`
+    if (isTaskPending(task) || task.status === 'unknown') message += '仍待提交的任务会移出本地队列。已送达方舟的任务可能继续执行并计费。'
+    const confirmed = await ElMessageBox.confirm(message, '删除任务', {
+      type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '保留任务',
+    }).then(() => true, () => false)
+    if (!confirmed) return
+    await videos.deleteTask(task.id)
+    emit('deleted', task.id)
+    ElMessage.success('任务已删除')
+  } catch (e) { ElMessage.error(apiMessage(e, '删除失败，请重试')); emit('refresh') }
+  finally { deleting.value = false }
+}
 async function cancel() {
   if (cancelling.value) return
   cancelling.value = true
@@ -39,14 +58,17 @@ async function cancel() {
       </div>
       <p v-if="task.message" class="state">{{ task.message.includes('InputImageSensitiveContentDetected.PrivacyInformation') ? '方舟判断输入图片可能含有真人。可编辑素材，使用预置虚拟人像替换对应的参考图。' : task.message }}</p>
       <div class="actions" v-if="task.canCancel || task.status === 'unknown'">
-        <button v-if="task.canCancel" type="button" :disabled="cancelling" @click="cancel">取消任务</button>
+        <button v-if="task.canCancel" type="button" :disabled="cancelling || deleting" @click="cancel">取消任务</button>
         <button v-if="task.status === 'unknown'" type="button" @click="$emit('review',task)">核对任务</button>
       </div>
     </TaskDetails>
     <TaskProgress :task="task" />
-    <div class="actions" v-if="task.status === 'unknown' || task.prompt || task.materials.length || task.audioReferences?.length">
-      <button type="button" :disabled="busy" @click="$emit('edit',task)"><el-icon><EditPen /></el-icon>{{ task.message.includes('InputImageSensitiveContentDetected.PrivacyInformation') ? '编辑素材' : '编辑提示' }}</button>
-      <button type="button" :disabled="busy" @click="$emit('regenerate',task)"><el-icon><RefreshRight /></el-icon>{{ task.status === 'unknown' ? '按原设置新建' : '重新生成' }}</button>
+    <div class="actions">
+      <template v-if="task.status === 'unknown' || task.prompt || task.materials.length || task.audioReferences?.length">
+        <button type="button" :disabled="busy || deleting" @click="$emit('edit',task)"><el-icon><EditPen /></el-icon>{{ task.message.includes('InputImageSensitiveContentDetected.PrivacyInformation') ? '编辑素材' : '编辑提示' }}</button>
+        <button type="button" :disabled="busy || deleting" @click="$emit('regenerate',task)"><el-icon><RefreshRight /></el-icon>{{ task.status === 'unknown' ? '按原设置新建' : '重新生成' }}</button>
+      </template>
+      <button type="button" :disabled="deleting || cancelling" @click="remove"><el-icon><Delete /></el-icon>删除任务</button>
     </div>
     <VideoPreview v-if="task.status === 'succeeded'" class="screen" :task="task" @updated="$emit('updated', $event)" />
   </article>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { isAxiosError } from 'axios'
 import { CollectionTag, FolderOpened, Film, FullScreen, MagicStick, Operation, Star, UserFilled, VideoCamera } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { apiMessage } from '@/api/client'
@@ -34,7 +35,11 @@ const assetTray = ref<InstanceType<typeof AssetTray>>()
 const prompt = ref('')
 const ratio = ref('adaptive')
 const manualDuration = ref(5)
-const autoDuration = ref(false)
+const preferAutoDuration = ref(true)
+const autoDuration = computed({
+  get: () => !!model.value?.durations.includes(-1) && preferAutoDuration.value,
+  set: (value: boolean) => { preferAutoDuration.value = value },
+})
 const duration = computed(() => autoDuration.value ? -1 : manualDuration.value)
 const seconds = computed(() => model.value?.durations.filter(value => value > 0) ?? [])
 // Some custom endpoints offer only a few non-consecutive durations.
@@ -104,7 +109,6 @@ watch(model, m => {
     manualDuration.value = seconds.value.reduce((best, value) =>
       Math.abs(value - manualDuration.value) < Math.abs(best - manualDuration.value) ? value : best)
   }
-  if (!m.durations.includes(-1)) autoDuration.value = false
   if (!m.resolutions.includes(resolution.value)) resolution.value = m.resolutions.includes('720p') ? '720p' : m.resolutions[0] || ''
   if (!m.supportsDraft) draft.value = false
   if (!m.maxReferences && ['frames','references'].includes(mode.value)) mode.value = 'auto'
@@ -186,6 +190,10 @@ function updateTask(task: VideoTask) {
     nextTick(toBottom)
   }
 }
+function taskDeleted(id: string) {
+  tasks.value = tasks.value.filter(task => task.id !== id)
+  void loadHistory()
+}
 function addPortrait(portrait: Portrait) {
   const index = portraits.value.findIndex(item => item.id === portrait.id)
   if (index < 0) portraits.value.unshift(portrait)
@@ -230,7 +238,7 @@ function loadTask(t: VideoTask) {
   clips.value = [...(t.audioReferences ?? [])]
   mode.value = taskMode(t)
   prompt.value = t.prompt
-  autoDuration.value = t.duration === -1
+  autoDuration.value = t.duration <= 0
   if (t.duration > 0) manualDuration.value = t.duration
   else if (!autoDuration.value) manualDuration.value = 5
   ratio.value = t.ratio || 'adaptive'
@@ -306,7 +314,10 @@ async function submit(newFromUnknown = false) {
     if (needsReview) ElMessage.warning('任务已记录，其中有提交待核对。你可以继续新建视频。')
     else ElMessage.success(`已记录 ${batch.value} 个生成任务，可继续创作`)
     attempt = undefined
-  } catch (e) { error.value = (attempt?.next ? `已提交 ${attempt.next} 个任务。` : '') + apiMessage(e,'提交失败，请重试') }
+  } catch (e) {
+    if (attempt && isAxiosError(e) && e.response?.status === 410) attempt.ids[attempt.next] = newRequestId()
+    error.value = (attempt?.next ? `已提交 ${attempt.next} 个任务。` : '') + apiMessage(e,'提交失败，请重试')
+  }
   finally {
     submitting.value = false
     progress.value = ''
@@ -338,7 +349,7 @@ async function submit(newFromUnknown = false) {
     <section ref="feed" class="feed" aria-label="生成记录">
       <div v-if="historyError" class="notice">{{ historyError }} <button type="button" @click="loadHistory()">重试</button></div>
       <StudioEntry v-for="task in oldestFirst" :key="task.id" :task="task" :busy="busy || !model"
-        :model-label="models.find(m => m.id === task.model)?.label || task.model" @updated="updateTask" @refresh="loadHistory()" @edit="loadTask" @regenerate="regenerate" @review="reviewing = $event" />
+        :model-label="models.find(m => m.id === task.model)?.label || task.model" @updated="updateTask" @deleted="taskDeleted" @refresh="loadHistory()" @edit="loadTask" @regenerate="regenerate" @review="reviewing = $event" />
       <div v-if="!tasks.length && !historyError" class="empty"><el-icon><Film /></el-icon><p>{{ loadingHistory ? '正在加载生成记录…' : '暂无生成记录' }}</p></div>
     </section>
     <TaskReview v-if="reviewing" :task="reviewing" @close="reviewing = undefined" @resolved="reviewed" />
