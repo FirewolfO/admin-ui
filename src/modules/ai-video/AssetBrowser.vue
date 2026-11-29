@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { CopyDocument, Delete, EditPen, Folder, FolderAdd, Refresh, Upload } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { apiMessage } from '@/api/client'
@@ -29,15 +29,30 @@ function confirmPicks() {
 }
 const directory = ref('')
 const items = ref<AssetItem[]>([])
-const directoryImages = computed(() => items.value.filter(item => item.kind === 'image' && item.url))
-const unpickedImages = computed(() => directoryImages.value.filter(item => !checked.value.has(item.path)))
+const search = ref('')
+const keyword = computed(() => search.value.trim().toLowerCase())
+const matches = computed(() => keyword.value
+  ? items.value.filter(item => item.kind === 'image' && item.name.toLowerCase().includes(keyword.value))
+  : items.value)
+const pageSize = 12
+const page = ref(1)
+const pageCount = computed(() => Math.max(1, Math.ceil(matches.value.length / pageSize)))
+const visibleItems = computed(() => props.picker
+  ? matches.value.slice((page.value - 1) * pageSize, page.value * pageSize)
+  : items.value)
+const grid = ref<HTMLElement>()
+watch(keyword, () => { page.value = 1 })
+watch([page, keyword, directory], () => { if (grid.value) grid.value.scrollTop = 0 }, { flush: 'post' })
+
+const matchingImages = computed(() => matches.value.filter(item => item.kind === 'image' && item.url))
+const unpickedImages = computed(() => matchingImages.value.filter(item => !checked.value.has(item.path)))
 const pickSlots = computed(() => Math.max(0, (props.pickLimit ?? 0) - checked.value.size))
 
-function pickDirectory() {
+function pickAllMatches() {
   for (const item of unpickedImages.value.slice(0, pickSlots.value)) checked.value.set(item.path, item)
 }
-function clearDirectoryPicks() {
-  for (const item of directoryImages.value) checked.value.delete(item.path)
+function clearMatchingPicks() {
+  for (const item of matchingImages.value) checked.value.delete(item.path)
 }
 
 const crumbs = computed(() => directory.value ? directory.value.split('/') : [])
@@ -93,6 +108,10 @@ async function batchDone(count: number) {
 
 async function open(path: string, refresh = false) {
   const current = ++generation
+  if (directory.value !== path) {
+    search.value = ''
+    page.value = 1
+  }
   directory.value = path
   items.value = []
   error.value = ''
@@ -101,6 +120,7 @@ async function open(path: string, refresh = false) {
     const result = await videos.assets(path, refresh)
     if (generation !== current) return
     items.value = result.items
+    page.value = Math.min(page.value, pageCount.value)
     const latest = new Map(items.value.map(item => [item.path, item]))
     for (const old of checked.value.values()) {
       if (old.path.split('/').slice(0,-1).join('/') !== path) continue
@@ -179,11 +199,15 @@ async function copy(url: string) {
         </template>
       </nav>
       <div class="tools">
+        <input v-if="picker" v-model="search" type="search" class="filename-search" aria-label="搜索当前目录的文件名"
+          placeholder="搜索当前目录的文件名" @keydown.enter.prevent />
         <template v-if="picker && pickLimit !== undefined">
-          <button type="button" :disabled="loading || !pickSlots || !unpickedImages.length" @click="pickDirectory">
-            全选当前目录<template v-if="pickSlots && unpickedImages.length > pickSlots">（按顺序补选 {{ pickSlots }} 张）</template>
+          <button type="button" :disabled="loading || !pickSlots || !unpickedImages.length" @click="pickAllMatches">
+            {{ keyword ? '全选搜索结果' : '全选当前目录' }}<template v-if="pickSlots && unpickedImages.length > pickSlots">（按顺序补选 {{ pickSlots }} 张）</template>
           </button>
-          <button v-if="unpickedImages.length < directoryImages.length" type="button" @click="clearDirectoryPicks">取消本目录选择</button>
+          <button v-if="unpickedImages.length < matchingImages.length" type="button" @click="clearMatchingPicks">
+            {{ keyword ? '取消搜索结果选择' : '取消本目录选择' }}
+          </button>
         </template>
         <button v-if="!picker" type="button" :aria-pressed="batchMode" :disabled="writing" @click="toggleMode">{{ batchMode ? '退出批量管理' : '批量管理' }}</button>
         <button v-if="!picker" type="button" :disabled="loading || writing" @click="createFolder"><el-icon><FolderAdd /></el-icon>新建目录</button>
@@ -207,8 +231,9 @@ async function copy(url: string) {
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="loading || writing" role="status">{{ writing ? '正在同步到 images 仓库…' : '正在读取目录…' }}</p>
     <p v-else-if="!items.length && !error">此目录暂无素材</p>
-    <div class="grid">
-      <article v-for="item in items" :key="item.path" class="asset" :class="{ checked: checked.has(item.path) }">
+    <p v-else-if="picker && !matches.length && !error" role="status">当前目录没有匹配的文件</p>
+    <div ref="grid" class="grid">
+      <article v-for="item in visibleItems" :key="item.path" class="asset" :class="{ checked: checked.has(item.path) }">
         <template v-if="item.kind === 'folder'">
           <div class="folder-head">
             <input v-if="batchMode" type="checkbox" :aria-label="'选择文件夹 ' + item.name"
@@ -247,9 +272,16 @@ async function copy(url: string) {
         </template>
       </article>
     </div>
-    <div v-if="picker && pickLimit !== undefined" class="pick-footer">
-      <span aria-live="polite">已选 {{ checked.size }} / {{ pickLimit }} 张</span>
-      <button type="button" :disabled="!checked.size || checked.size > pickLimit" @click="confirmPicks">添加所选素材</button>
+    <div v-if="picker" class="pick-footer">
+      <nav v-if="matches.length" aria-label="素材分页" class="pages">
+        <button v-if="pageCount > 1" type="button" :disabled="page === 1" @click="page--">上一页</button>
+        <span aria-live="polite">{{ page }} / {{ pageCount }} 页 · 共 {{ matches.length }} 项</span>
+        <button v-if="pageCount > 1" type="button" :disabled="page === pageCount" @click="page++">下一页</button>
+      </nav>
+      <div v-if="pickLimit !== undefined" class="pick-actions">
+        <span aria-live="polite">已选 {{ checked.size }} / {{ pickLimit }} 张</span>
+        <button type="button" :disabled="!checked.size || checked.size > pickLimit" @click="confirmPicks">添加所选素材</button>
+      </div>
     </div>
   </section>
 </template>
@@ -277,14 +309,24 @@ button:disabled { opacity:.5; cursor:default; }
 .select-card { position:relative; display:block; cursor:pointer; }
 .select-card input { position:absolute; top:8px; left:8px; width:20px; height:20px; margin:0; }
 .asset.checked { outline:2px solid var(--el-color-primary); outline-offset:-2px; }
-.picker { display:flex; flex-direction:column; max-height:55vh; overflow:auto; color:inherit; }
+.picker { flex:1; min-height:0; display:flex; flex-direction:column; gap:12px; color:inherit; }
 .picker .bar,.pick-footer { flex:none; }
+.filename-search { min-width:0; width:15em; max-width:100%; padding:8px 10px; color:inherit; font:inherit; background:#19191b; border:1px solid #626268; border-radius:7px; color-scheme:dark; }
+.filename-search::placeholder { color:#bdbdc4; }
 .pick { position:relative; }
 .pick:disabled { opacity:.55; }
 .pick-order { position:absolute; right:5px; top:5px; min-width:22px; padding:2px; border-radius:12px; text-align:center; background:#dbe6ff; color:#181c25; }
-.pick-footer { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-.pick-footer button { padding:7px 12px; border:0; border-radius:7px; background:#e0e6f4; color:#161923; }
-.picker .grid { min-height:0; overflow:auto; padding:2px; grid-template-columns:repeat(auto-fill,minmax(100px,1fr)); }
+.pick-footer,.pick-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.pick-footer { border-top:1px solid #515156; padding-top:10px; }
+.pages,.pick-actions { font-size:14px; }
+.pages button { color:inherit; background:transparent; padding:6px 10px; border:1px solid #626268; border-radius:7px; }
+.pick-actions { margin-left:auto; }
+.pick-actions button { padding:7px 12px; border:0; border-radius:7px; background:#e0e6f4; color:#161923; }
+.picker .grid { flex:1; min-height:80px; overflow:auto; align-content:start; padding:2px; grid-template-columns:repeat(auto-fill,minmax(min(235px,100%),1fr)); }
 .picker .asset { background:transparent; }
-.picker img { height:75px; }
+.picker img { height:auto; aspect-ratio:4 / 3; }
+@media (max-width:600px) {
+  .picker .grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .picker .tools,.filename-search { width:100%; }
+}
 </style>

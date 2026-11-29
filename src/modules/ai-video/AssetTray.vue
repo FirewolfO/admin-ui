@@ -243,15 +243,18 @@ async function copy() {
       <button type="button" class="replace-preview" :disabled="disabled" @click="replacePreview">替换素材</button>
       <template #viewer-error><span class="preview-error" role="alert">{{ byUri.get(urls[previewIndex])?.name || '图片加载失败' }}</span></template>
     </el-image-viewer>
-    <dialog ref="dialog" class="asset-dialog" aria-labelledby="asset-dialog-title" @cancel.prevent="!progress && closeDialog()">
-      <header><strong id="asset-dialog-title">{{ editor < 0 ? '添加素材' : '编辑' + name(editor) }}</strong>
+    <dialog ref="dialog" class="asset-dialog" :class="{ 'library-dialog': browsing === 'images' }"
+      aria-labelledby="asset-dialog-title" @cancel.prevent="!progress && closeDialog()">
+      <header>
+        <button v-if="browsing === 'images'" type="button" :disabled="!!progress" @click="browsing = ''; error = ''">返回</button>
+        <strong id="asset-dialog-title">{{ browsing === 'images' ? '从素材库选择' : editor < 0 ? '添加素材' : '编辑' + name(editor) }}</strong>
         <button type="button" :disabled="!!progress" @click="closeDialog" aria-label="关闭素材窗口">×</button></header>
       <input type="file" ref="input" accept="image/png,image/jpeg,image/webp" :multiple="editor < 0 && limit > 1" hidden @change="upload" />
       <button v-if="!browsing" type="button" class="upload" :disabled="!!progress" @click="input?.click()">
         <el-icon><Upload /></el-icon>{{ progress || '选择图片并上传' }}
       </button>
       <p v-if="!browsing">可直接粘贴截图或图片。粘贴和上传的图片将发布至公开的 FirewolfO/images 仓库。支持 PNG、JPEG、WebP，每张小于 30 MB。</p>
-      <div class="sources">
+      <div v-if="browsing !== 'images'" class="sources">
         <button v-if="!browsing" type="button" :disabled="!!progress" @click="browsing = 'images'; error = ''">从素材库选择</button>
         <button v-if="!browsing && canUsePortraits" type="button" :disabled="!!progress" @click="browsing = 'portraits'; error = ''"><el-icon><UserFilled /></el-icon>预置虚拟人像</button>
         <button v-if="browsing" type="button" :disabled="!!progress" @click="browsing = ''; error = ''">返回</button>
@@ -300,6 +303,11 @@ button:disabled { opacity:.45; cursor:default; }
 .replace-preview { position:absolute; top:40px; left:24px; z-index:1; min-height:44px; padding:0 16px; border:1px solid #777; border-radius:22px; background:#28282c; color:white; }
 .preview-error { position:relative; border-radius:8px; padding:10px 16px; background:#28282c; color:white; }
 .asset-dialog { color:#ededf2; background:#212124; border:1px solid #525259; border-radius:14px; padding:22px; width:min(430px,92vw); box-shadow:0 24px 80px #0006; }
+.library-dialog[open] { display:flex; flex-direction:column; width:min(1160px,calc(100% - 24px)); height:min(860px,calc(100dvh - 24px)); max-width:none; max-height:none; }
+.library-dialog header { flex:none; }
+@media (max-width:600px) {
+  .library-dialog[open] { width:calc(100% - 12px); height:calc(100dvh - 12px); padding:12px; }
+}
 .sources { display:flex; gap:8px; flex-wrap:wrap; margin:12px 0; }
 .stack-fallback { position:absolute; inset:0; display:grid; place-content:center; width:100%; height:100%; background:#303034; border-radius:9px; }
 .asset-dialog::backdrop { background:#0009; }
