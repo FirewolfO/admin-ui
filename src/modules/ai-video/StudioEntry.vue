@@ -37,14 +37,16 @@ async function cancel() {
         <span v-if="task.duration">{{ task.duration > 0 ? task.duration + 's' : '智能时长' }}</span><span v-if="task.options.draft">草稿</span>
       </div>
       <p v-if="task.message" class="state">{{ task.message.includes('InputImageSensitiveContentDetected.PrivacyInformation') ? '方舟判断输入图片可能含有真人。可编辑素材，使用预置虚拟人像替换对应的参考图。' : task.message }}</p>
-      <div class="actions" v-if="task.status === 'unknown' || task.prompt || task.materials.length">
+      <div class="actions" v-if="task.canCancel || task.status === 'unknown'">
         <button v-if="task.canCancel" type="button" :disabled="cancelling" @click="cancel">取消任务</button>
-        <button type="button" :disabled="busy" @click="$emit('edit',task)"><el-icon><EditPen /></el-icon>{{ task.message.includes('InputImageSensitiveContentDetected.PrivacyInformation') ? '编辑素材' : '编辑提示' }}</button>
         <button v-if="task.status === 'unknown'" type="button" @click="$emit('review',task)">核对任务</button>
-        <button type="button" :disabled="busy" @click="$emit('regenerate',task)"><el-icon><RefreshRight /></el-icon>{{ task.status === 'unknown' ? '按原设置新建' : '重新生成' }}</button>
       </div>
     </TaskDetails>
     <TaskProgress :task="task" />
+    <div class="actions" v-if="task.status === 'unknown' || task.prompt || task.materials.length">
+      <button type="button" :disabled="busy" @click="$emit('edit',task)"><el-icon><EditPen /></el-icon>{{ task.message.includes('InputImageSensitiveContentDetected.PrivacyInformation') ? '编辑素材' : '编辑提示' }}</button>
+      <button type="button" :disabled="busy" @click="$emit('regenerate',task)"><el-icon><RefreshRight /></el-icon>{{ task.status === 'unknown' ? '按原设置新建' : '重新生成' }}</button>
+    </div>
     <VideoPreview v-if="task.status === 'succeeded'" class="screen" :task="task" @updated="$emit('updated', $event)" />
   </article>
 </template>
@@ -55,7 +57,7 @@ time,.state { color:#a3a3ab; font-size:13px; }
 .caption time { margin-right:9px; }
 .caption span { color:#aaaab2; font-size:13px; padding:0 9px; border-left:1px solid #404044; }
 .screen { max-width:500px; }
-.actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.actions { display:flex; flex-wrap:wrap; gap:8px; }
 button { cursor:pointer; }
 .actions button { display:flex; align-items:center; gap:6px; background:#212124; color:#dddde2; border:1px solid #303034; border-radius:20px; padding:6px 12px; font-size:13px; }
 .actions button:hover { background:#343437; }
