@@ -32,6 +32,7 @@ async function cancel() {
       <div class="caption">
         <time :datetime="new Date(task.created * 1000).toISOString()">{{ new Date(task.created * 1000).toLocaleString('zh-CN', {hour12:false}) }}</time>
         <span>{{ modelLabel }}</span><span v-if="task.materials.length">素材 · {{ task.materials.length }}</span>
+        <span v-if="task.audioReferences?.length">参考音频 · {{ task.audioReferences.length }} 段</span>
         <span v-if="task.ratio">{{ task.ratio === 'adaptive' ? '自动匹配' : task.ratio }}</span>
         <span v-if="task.options.resolution">{{ task.options.resolution }}</span>
         <span v-if="task.duration">{{ task.duration > 0 ? task.duration + 's' : '智能时长' }}</span><span v-if="task.options.draft">草稿</span>
@@ -43,7 +44,7 @@ async function cancel() {
       </div>
     </TaskDetails>
     <TaskProgress :task="task" />
-    <div class="actions" v-if="task.status === 'unknown' || task.prompt || task.materials.length">
+    <div class="actions" v-if="task.status === 'unknown' || task.prompt || task.materials.length || task.audioReferences?.length">
       <button type="button" :disabled="busy" @click="$emit('edit',task)"><el-icon><EditPen /></el-icon>{{ task.message.includes('InputImageSensitiveContentDetected.PrivacyInformation') ? '编辑素材' : '编辑提示' }}</button>
       <button type="button" :disabled="busy" @click="$emit('regenerate',task)"><el-icon><RefreshRight /></el-icon>{{ task.status === 'unknown' ? '按原设置新建' : '重新生成' }}</button>
     </div>

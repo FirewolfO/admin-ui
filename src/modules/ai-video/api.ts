@@ -35,6 +35,15 @@ export interface VideoModel {
   adaptiveFramesOnly: boolean
   resolutions: string[]
   supportsDraft: boolean
+  maxAudioReferences: number
+  maxAudioSeconds: number
+  audioOnlyReference: boolean
+}
+
+export interface AudioReference {
+  id: string
+  name: string
+  duration: number
 }
 
 export interface VideoTask extends CloudTask {
@@ -45,6 +54,7 @@ export interface VideoTask extends CloudTask {
   prompt: string
   image: string
   materials: { role: 'first_frame' | 'last_frame' | 'reference_image'; url: string }[]
+  audioReferences?: AudioReference[]
   ratio: string
   duration: number
   favorite: boolean
@@ -59,6 +69,7 @@ export interface VideoInput {
   model: string
   mode: ImageMode
   images: string[]
+  audioIds?: string[]
   ratio: string
   duration: number
   resolution?: string
@@ -105,6 +116,12 @@ export async function downloadVideo(id: string) {
 export const videos = {
   settings: async () => (await client.get<{ model: string; models: VideoModel[]; ratios: string[]; cloudHistory: boolean; portraits: Portrait[] }>('/settings')).data,
   addPortrait: async (portrait: Portrait) => (await client.post<Portrait>('/portraits', portrait)).data,
+  uploadAudio: async (file: File) => {
+    const data = new FormData()
+    data.set('audio', file)
+    return (await client.post<AudioReference>('/assets/audio', data)).data
+  },
+  previewAudio: async (id: string) => (await client.get<Blob>('/assets/audio/' + encodeURIComponent(id), { responseType: 'blob' })).data,
   upload: async (file: File, directory?: string) => {
     const data = new FormData()
     data.set('image', file, file.name || 'clipboard-image')

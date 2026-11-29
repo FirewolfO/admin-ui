@@ -4,8 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { CollectionTag, FolderOpened, Film, FullScreen, MagicStick, Operation, Star, UserFilled, VideoCamera } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { apiMessage } from '@/api/client'
-import { isTaskPending, videos, type ImageMode, type Portrait, type TaskSet, type VideoInput, type VideoModel, type VideoTask } from './api'
+import { isTaskPending, videos, type AudioReference, type ImageMode, type Portrait, type TaskSet, type VideoInput, type VideoModel, type VideoTask } from './api'
 import AssetTray from './AssetTray.vue'
+import AudioClip from './AudioClip.vue'
 import StudioEntry from './StudioEntry.vue'
 import TaskReview from './TaskReview.vue'
 import PortraitPicker from './PortraitPicker.vue'
@@ -26,6 +27,7 @@ const modelId = ref('')
 const model = computed(() => models.value.find(item => item.id === modelId.value))
 const mode = ref<ImageMode | 'auto'>('auto')
 const photos = ref<string[]>([])
+const clips = ref<AudioReference[]>([])
 const portraits = ref<Portrait[]>([])
 const hasPortrait = computed(() => photos.value.some(url => url.startsWith('asset://')))
 const assetTray = ref<InstanceType<typeof AssetTray>>()
@@ -61,6 +63,7 @@ const tools = ref<HTMLElement>()
 const busy = computed(() => publishing.value || submitting.value)
 const actualMode = computed<ImageMode>(() => {
   if (mode.value !== 'auto') return mode.value
+  if (clips.value.length) return 'references'
   if (!photos.value.length) return 'text'
   return photos.value.length === 1 && !hasPortrait.value ? 'first' : 'references'
 })
@@ -72,11 +75,19 @@ const limit = computed(() => {
 const frameLocked = computed(() => model.value?.adaptiveFramesOnly && ['first','frames'].includes(actualMode.value))
 const taskRatio = computed(() => frameLocked.value ? 'adaptive' : ratio.value)
 const invalid = computed(() => {
+  if (clips.value.length) {
+    const m = model.value
+    if (!m?.maxAudioReferences) return '当前模型不支持参考音频，请切换模型或移除音频'
+    if (actualMode.value !== 'references') return '参考音频需要智能视频或素材参考模式'
+    if (clips.value.length > m.maxAudioReferences) return `当前模型最多支持 ${m.maxAudioReferences} 段参考音频`
+    if (Number(clips.value.reduce((sum, c) => sum + c.duration, 0).toFixed(6)) > m.maxAudioSeconds) return `参考音频总时长须在 ${m.maxAudioSeconds} 秒以内`
+    if (!photos.value.length && !m.audioOnlyReference) return '当前模型使用参考音频时，请同时添加至少一张图'
+  }
   if (actualMode.value === 'text') return ''
-  if (hasPortrait.value && (!model.value?.maxReferences || actualMode.value !== 'references')) return '预置虚拟人像需要选择支持多图参考的模型和模式'
+  if (hasPortrait.value && (!model.value?.maxReferences || actualMode.value !== 'references')) return '预置虚拟人像需要选择支持参考图的模型，并使用素材参考模式'
   if (photos.value.length > limit.value) return `当前模式最多使用 ${limit.value} 张图，请移除多余素材或切换模式。`
   if (actualMode.value === 'frames' && photos.value.length !== 2) return '请依次添加首帧和尾帧图片'
-  if (!photos.value.length) return '请添加图片素材'
+  if (!photos.value.length && !clips.value.length) return actualMode.value === 'references' && model.value?.audioOnlyReference ? '请添加参考图片或音频' : '请添加图片素材'
   return ''
 })
 const ready = computed(() => knownSet.value && !!model.value && !busy.value && !invalid.value && (actualMode.value !== 'text' || !!prompt.value.trim()))
@@ -201,7 +212,13 @@ function updatePhotos(urls: string[]) {
   if (hasPortrait.value && ['first', 'frames'].includes(mode.value)) mode.value = 'references'
   if (mode.value === 'text' && urls.length) mode.value = 'auto'
 }
+function addAudio(added: AudioReference[]) {
+  if (mode.value === 'text') photos.value = []
+  clips.value.push(...added)
+  if (mode.value !== 'auto') mode.value = 'references'
+}
 function taskMode(t: VideoTask): ImageMode {
+  if (t.audioReferences?.length) return 'references'
   if (!t.materials.length) return 'text'
   if (t.materials[0].role === 'reference_image') return 'references'
   return t.materials.length === 2 ? 'frames' : 'first'
@@ -210,6 +227,7 @@ function loadTask(t: VideoTask) {
   if (!models.value.some(m => m.id === t.model)) { ElMessage.warning('该历史模型当前不可用'); return false }
   modelId.value = t.model
   photos.value = t.materials.map(m => m.url)
+  clips.value = [...(t.audioReferences ?? [])]
   mode.value = taskMode(t)
   prompt.value = t.prompt
   autoDuration.value = t.duration === -1
@@ -239,6 +257,8 @@ function hasUnconfirmedMatch(input: Omit<VideoInput, 'requestId'>) {
     t.model === input.model && t.prompt.trim() === input.prompt.trim() && t.ratio === input.ratio && t.duration === input.duration &&
     taskMode(t) === input.mode && t.materials.length === input.images.length &&
     t.materials.every((m, i) => m.url === input.images[i]) &&
+    (t.audioReferences?.length ?? 0) === (input.audioIds?.length ?? 0) &&
+    (t.audioReferences ?? []).every((clip, i) => clip.id === input.audioIds?.[i]) &&
     (t.options.resolution ?? input.resolution) === input.resolution &&
     (t.options.draft ?? false) === (input.draft ?? false) &&
     (t.options.generate_audio ?? true) === (input.audio ?? true))
@@ -251,6 +271,7 @@ async function submit(newFromUnknown = false) {
   const input = {
     setId: setId.value || null,
     prompt:prompt.value, model:modelId.value, mode:actualMode.value, images:actualMode.value === 'text' ? [] : [...photos.value],
+    ...(clips.value.length ? { audioIds: clips.value.map(clip => clip.id) } : {}),
     ratio:taskRatio.value, duration:duration.value,
     ...(model.value.resolutions.length ? {resolution:draft.value ? '480p' : resolution.value, audio:audio.value, draft:draft.value} : {}),
   }
@@ -324,17 +345,20 @@ async function submit(newFromUnknown = false) {
     <form class="composer" @paste="assetTray?.paste($event)" :class="{ enlarged: expanded }" @submit.prevent="submit()" @keydown.esc="panel ? closePanel() : expanded = false">
       <div v-if="error" class="notice" role="alert">{{ error }} <button v-if="!model" type="button" @click="loadSettings">重试</button></div>
       <div class="writing">
-        <AssetTray ref="assetTray" :urls="mode === 'text' ? [] : photos" :mode="mode" :limit="limit" :portraits="portraits" :can-use-portraits="!!model?.maxReferences" :disabled="busy || !model"
-          @added="addPortrait" @change="updatePhotos" @publishing="publishing = $event" />
+        <AssetTray ref="assetTray" :urls="mode === 'text' ? [] : photos" :mode="mode" :limit="limit" :portraits="portraits" :model="model" :clips="clips" :disabled="busy || !model"
+          @added="addPortrait" @change="updatePhotos" @audio-added="addAudio" @publishing="publishing = $event" />
         <textarea ref="promptField" v-model="prompt" :disabled="busy" maxlength="4000" aria-label="画面描述"
           placeholder="输入脚本。第一行作为标题，可留空。" @keydown.ctrl.enter.prevent="submit()" @keydown.meta.enter.prevent="submit()" />
         <button type="button" class="expand" :aria-expanded="expanded" :aria-label="expanded ? '收起输入框' : '展开输入框'" @click="expanded = !expanded"><el-icon><FullScreen /></el-icon></button>
+      </div>
+      <div v-if="clips.length" class="audio-list" aria-label="参考音频">
+        <AudioClip v-for="(clip, index) in clips" :key="clip.id + ':' + index" :clip="clip" :index="index" :disabled="busy" @remove="clips.splice(index, 1)" />
       </div>
       <div v-if="invalid" role="status" class="notice">{{ invalid }}</div>
       <div ref="tools" class="controls">
         <label class="pill"><el-icon><VideoCamera /></el-icon><select v-model="mode" aria-label="生成方式" :disabled="busy">
           <option value="auto">智能视频</option><option value="text">纯文本</option><option value="first">单张首帧</option>
-          <option v-if="model?.maxReferences" value="frames">首尾帧</option><option v-if="model?.maxReferences" value="references">多图参考</option>
+          <option v-if="model?.maxReferences" value="frames">首尾帧</option><option v-if="model?.maxReferences" value="references">素材参考</option>
         </select></label>
         <label class="pill model"><select v-model="modelId" aria-label="生成模型" :disabled="busy">
           <option v-for="m in models" :key="m.id" :value="m.id">{{ m.label }}</option></select></label>
@@ -410,6 +434,7 @@ async function submit(newFromUnknown = false) {
 .writing textarea::placeholder { color:#aaaab1; }
 .expand { grid-area:1/3; border:0; background:none; color:#c7c7cf; padding:5px; font-size:15px; }
 .controls { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.audio-list { display:flex; flex-wrap:wrap; gap:6px; max-height:22dvh; overflow:auto; margin-bottom:10px; }
 button,select { cursor:pointer; }
 button:disabled,select:disabled { cursor:default; opacity:.5; }
 .pill,.generate { border:1px solid #414146; border-radius:22px; font:inherit; font-size:14px; min-height:36px; padding:6px 11px; }
